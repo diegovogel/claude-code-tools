@@ -44,6 +44,8 @@ Threshold:
 - **Ask** when a reasonable assumption can't be made, or when the wrong assumption would meaningfully change the plan (different files touched, different UX, different acceptance criteria, different testing strategy).
 - **Don't ask** about routine decisions (variable names, exact line to insert at, lint-style choices, well-established project conventions). State the assumption inline in the plan instead.
 
+**When the task adds or changes UI** (a template, a component, a stylesheet, client-side UI code, or text a person reads), load the `ui-review` skill now and follow its Planning section. Do it here, before plan mode, because two things it produces are questions for this round: its one question about accessibility tests, which it has only when the project has none yet, and any choice the UI rules force that the user would want a say in (confirm or undo for a delete, whether a filter lives in the URL). If that skill is not installed, skip this paragraph.
+
 Group questions: prefer one consolidated message with a numbered list over several back-and-forth exchanges. If you have zero genuine questions, say so explicitly ("No clarifying questions — proceeding to plan.") and continue to Phase 4.
 
 ## Phase 4: Plan in plan mode
@@ -68,6 +70,7 @@ Then, under a `## Technical detail` divider:
 
 - **Files to change** — bulleted list with a one-line "why" per file.
 - **Approach** — the concrete shape of the change, naming the existing helpers and patterns it reuses.
+- **UI and accessibility**: only when the change adds or alters UI. The section the `ui-review` skill's Planning part describes: requirements about this feature's own elements and states, not general rules. What the user would want a say in goes in sections 3, 4 or 7 instead, and the words go in section 6, written to that skill's copy rules.
 - **Test strategy** — what tests you'll add or update and at what layer (unit / composable / feature), and for each the regression it would catch. A test that cannot fail is not a test. Note explicitly if no test is warranted and why.
 - **Codex review** — a table of its findings: the claim, whether you verified it in the code, and what you did with it (accepted, or rejected with the reason). One row per finding and one per test Codex proposed. The section names the file or files beside the plan that hold Codex's raw output (Phase 4b).
 - **Verification** — how to run and check the change end to end.

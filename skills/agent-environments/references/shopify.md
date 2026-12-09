@@ -64,8 +64,8 @@ shopify theme dev --store <store-handle> --port <PORT>
 A theme has no test suite, so verification is **visual**. Load the preview URL
 and check the change; for `/manual-qa`, drive the preview headlessly (curl the
 rendered markup, or eyeball the specific pages/products the change affects). The
-rest of the pre-PR workflow (`/simplify`, `/security-review-plus` when warranted,
-`/review-with-codex`) applies unchanged.
+rest of the pre-PR workflow (`/ui-review`, `/simplify`, `/security-review-plus`
+when warranted, `/review-with-codex`) applies unchanged.
 
 ## Operate
 

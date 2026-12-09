@@ -27,6 +27,7 @@ Some tools require additional dependencies as noted in their details below.
 * [brainstorm-with-panel](#skill-brainstorm-with-panel): a phased, multi-agent workflow for generating and evaluating creative solutions to hard problems.
 * [developing-autocad-extensions](#skill-developing-autocad-extensions): helps Claude build, test and debug AutoCAD .NET extensions on Windows, checking its own work headlessly with AutoCAD Core Console.
 * [security-review-plus](#skill-security-review-plus): runs a security review that includes a curated checklist of security tips from the excellent [Securing Laravel](https://securinglaravel.com/) newsletter from [Stephen Rees-Carter](https://stephenreescarter.net/) (go sign up!).
+* [ui-review](#skill-ui-review): checks UI work for accessibility and interface quality against Vercel's Web Interface Guidelines, in the plan and again on the diff, looking only at what the change touched.
 
 ### Other
 * [Diego's Engineering Guidelines](#document-diegos-engineering-guidelines): a set of engineering rules for Claude to follow, based on nine years of web dev.
@@ -45,6 +46,7 @@ Some tools require additional dependencies as noted in their details below.
 * Auto-mode override: even in auto mode (which is meant to minimize interruptions), the command pauses to ask clarifying questions when needed. The cost of building the wrong plan is higher than a short Q&A round.
 * Uses Plan Mode rather than printing the plan to the chat, so I can easily comment on specific parts of the plan.
 * The plan leads with what I actually need to decide: the goal and approach, assumptions, questions asked, trade-offs made without me, risks, user-facing copy, and open questions. Technical details come after, because reviewing those is Codex's job.
+* For a task that touches UI, the plan gets a "UI and accessibility" section from the [ui-review](#skill-ui-review) skill: requirements tied to the feature's own elements and states, with the actual copy written out.
 * Codex reviews the whole plan but is told not to skim the testing plan: every proposed test has to be able to fail when the behavior it guards breaks. No smoke tests, no testing for the sake of testing.
 * Claude verifies every Codex finding before acting on it. The plan records what was accepted and what was rejected and why, and Codex's raw output is saved next to the plan file.
 * Optional `[short summary]` arg gets woven into the first sentence of Claude's reply so Claude Code's session auto-titler picks up something useful instead of a generic title.
@@ -54,6 +56,7 @@ Some tools require additional dependencies as noted in their details below.
 **Dependencies:**
 * Todoist CLI.
 * Codex CLI and the Codex plugin for Claude Code, for the plan review.
+* The [ui-review](#skill-ui-review) skill (optional), for the plan's UI and accessibility section.
 
 ### Command: `manual-qa`
 
@@ -68,6 +71,7 @@ Some tools require additional dependencies as noted in their details below.
 * If a small problem is found, Claude fixes it and continues the QA procedure. If a big problem is found, it stops the procedure because it should be restarted from the beginning after major changes.
 * Explicitly instructs Claude to not skip any steps because sometimes Claude likes to cut corners.
 * Automatically detects if the project uses parallel agent environments and serves the one tied to the current session.
+* For a UI change, checks accessibility on the rendered page: axe, one happy path by keyboard alone, screenshots at desktop and phone width, and a dark-mode pass where the app has one. This needs Playwright and `axe-core`, and uses a helper that comes with the [ui-review](#skill-ui-review) skill.
 
 ### Command: `review-with-codex`
 
@@ -158,7 +162,7 @@ The GitHub bot version is still in this repo: [pr-with-codex](commands/pr-with-c
 * Tested against 11 real codebases representing 7 tech stacks. 
 * WordPress gets a dedicated flow, because there my repos are usually a single theme or plugin rather than the whole site. The environment clones the entire WordPress install and swaps the repo in as a worktree.
 * Wired into my other tools: `start-todoist-task` implements its plan inside a fresh environment, and `manual-qa` serves the one tied to the current session.
-* Defines the pre-PR workflow Claude runs inside an environment once the code works: run the tests and build, prove every new test can fail by breaking what it protects and watching it go red, then `/simplify`, a security review when warranted, `/manual-qa`, `/review-with-codex`, and a re-check after Codex. It commits and pushes as it goes and stops at the PR, which is my call.
+* Defines the pre-PR workflow Claude runs inside an environment once the code works: review whatever UI the change touched for accessibility and interface quality ([ui-review](#skill-ui-review), skipped by a script when there is none), run the tests and build, prove every new test can fail by breaking what it protects and watching it go red, then `/simplify`, a security review when warranted, `/manual-qa`, `/review-with-codex`, and a re-check after Codex. It commits and pushes as it goes and stops at the PR, which is my call.
 
 **Dependencies:**
 * A copy-on-write-capable filesystem for the speed benefit (APFS on macOS, btrfs or xfs on Linux). It still works without one, just with a slower full copy.
@@ -229,6 +233,26 @@ The skill also self-improves: when Claude hits a new gotcha that meets the inclu
 * High bar for reporting (confidence >= 8, matching the built-in command) so the report stays signal-heavy.
 * In Pass C, if Checkpoint is not installed, Claude offers to install and run it.
 
+### Skill: `ui-review`
+
+[View source](skills/ui-review)
+
+**Why it exists:** I wanted accessibility and interface quality checked as a normal part of my workflow: first in the plan, where a problem is cheapest to avoid, then on the diff before a PR. It had to look only at what a change touched, never the whole app, and cost next to nothing when a change has no frontend in it. This is my newest tool, so it has seen the least real use.
+
+**What it does:** applies one checklist at two moments. While a plan is being written, it adds a "UI and accessibility" section: requirements tied to the feature's own elements and states (names and labels, the keyboard path, loading, empty and error states, form field attributes, the actual copy). On a finished diff, it reviews only the changed UI: it fixes what is mechanical (a missing label, an `aria-label` on an icon-only button), reports what needs a decision, lists what only a rendered page can show for `/manual-qa`, and suggests accessibility tests when the project has none. The checklist is Vercel's [Web Interface Guidelines](https://github.com/vercel-labs/web-interface-guidelines), bundled word for word under its MIT license and adjusted by a short file of house rules.
+
+**Highlights:**
+* A script decides from the diff whether there is any UI to review. In the pre-PR workflow it runs before the skill's instructions are loaded, so a back-end change costs one command.
+* Uses Vercel's rule file as is, pinned by commit and checksum. An update command shows upstream's changes as a diff before anything is applied, and my disagreements live in a separate `house-rules.md` (rules I dropped, rules I read a particular way), so updating never means re-curating a list.
+* Knows what a component library already covers. An element rendered by Flux or Radix isn't checked for focus rings, keyboard handling or hover states, only for what the developer hands it: its name, its field attributes, its words.
+* Sorts every finding into one of four piles: fixed, needs my decision, needs a rendered page, or applies but isn't worth changing. The report shows all four, so nothing is dropped silently.
+* Bundles the helper `/manual-qa` uses on the rendered page. It also reports text that is the same color as its background, which axe by itself only marks for review.
+* When a project has no accessibility tests, it offers to add them for the pages the change touches (with Pest's browser plugin on Laravel), and each later change adds its own. A project can opt out for good.
+
+**Dependencies:**
+* Node.js and git, for the scripts.
+* Playwright (with Chromium) and `axe-core`, installed globally, for the rendered-page checks in `/manual-qa`.
+
 ### Document: Diego's Engineering Guidelines
 
 [View source](templates/diegos-engineering-guidelines.md)
@@ -251,7 +275,7 @@ My typical workflow for web/software dev:
 1. Gather requirements, do preliminary research, create a Todoist task that includes the spec.
 2. Start a new Claude Code session and run `/start-todoist-task`.
 3. Review the plan and provide feedback if needed. Approve when it's ready.
-4. When Claude is done building, run `/manual-qa`.
+4. When Claude is done building, run `/ui-review` if the change touched UI, then `/manual-qa`.
 5. Depending on the nature and size of the work, run `/simplify` (built-in Claude command) and
    `/security-review-plus`.
 6. Run `/review-with-codex`.

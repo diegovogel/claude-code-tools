@@ -65,7 +65,7 @@ Break-it Steps do things users normally wouldn't, on purpose, to find where the 
 - **Input abuse**: empty, whitespace-only, very long, unicode/emoji/RTL, leading and trailing spaces, HTML/script/SQL-looking strings, wrong type (a string where a number goes), boundaries (0, -1, max+1, far-future or far-past dates), a duplicate of something that should be unique.
 - **Sequence abuse**: submit twice fast (double-click, replayed request, command run twice), skip a required step, do steps out of order, interrupt halfway (back button, refresh, Ctrl-C, dropped connection), act on stale data (two tabs, an old response).
 - **State and permission abuse**: act on a record that is deleted, archived or someone else's (edit the ID), as the wrong role, with a missing or expired session or token, with a dependency absent (no rows yet, config unset).
-- **GUI-specific**: back or refresh mid-flow, a narrow viewport, keyboard-only submit, browser autofill, pasted garbage, the same form open in a second tab.
+- **GUI-specific**: back or refresh mid-flow, browser autofill, pasted garbage, the same form open in a second tab, operating it at phone width (a collapsed menu, a dialog taller than the screen). Keyboard-only use and how the layout looks at phone width are not break-it Steps: every GUI change gets them as standard checks (see "Checks on a GUI").
 - **API-specific**: wrong HTTP method, missing, extra or misspelled fields, wrong content-type, malformed JSON, unauthenticated and wrong-user requests, invalid IDs (0, negative, huge, a string, another resource's ID), oversized payload, pagination edges, the same request replayed.
 - **CLI-specific**: no args, unknown flag, missing, unreadable or empty input file, paths with spaces or unicode, stdin instead of a file, piped or non-TTY invocation, a different cwd, a missing env var, Ctrl-C mid-run, the same run twice (idempotency). Check the exit code every time.
 
@@ -87,6 +87,37 @@ Each Step's printed body has three labeled parts:
 - **What you do** or **What I do**, labeled by whoever drives this Step: 1-3 sentences, concrete actions with exact values (what to type, the exact request as method, path and body, the exact command line).
 - **Expected (interface)**: what the driver observes at the surface: screen state (alert text, a modal opening, a chart point appearing), HTTP status and response shape, exit code plus stdout/stderr. For a break-it Step this states the *desired* behavior (a clear validation message, a 422 with a reason, exit 1 with a helpful line), not a prediction of what the code will do.
 - **My checks**: the backend signals you'll verify: DB rowcount delta, log line, network request, file existence, queued job. For a break-it Step this always includes "no unintended state change": a rejected input wrote nothing, an interrupted flow left no orphan rows.
+
+### Checks on a GUI
+
+When the change adds or alters something a person looks at, the procedure also checks what reading the source cannot show: contrast, a control that ends up with no name, the tab order, a layout that breaks on a phone. If `/ui-review` ran earlier in this session, its "For manual QA" list names more of these, and each item becomes a Step or a My check.
+
+**Web.** The helper `~/.claude/skills/ui-review/scripts/page-checks.cjs` does these from the throwaway Playwright script, and prints what it finds:
+
+```js
+const checks = require(`${process.env.HOME}/.claude/skills/ui-review/scripts/page-checks.cjs`);
+const { chromium } = checks.requireGlobal('playwright'); // finds the global install, no NODE_PATH needed
+
+await checks.axe(page, 'Step 3: edit form showing its errors', { within: 'main form' });
+await checks.tabTo(page, page.getByRole('button', { name: 'Save Project' })); // real Tab presses
+await checks.tabStops(page, { shots: shotsDir });                             // the page's tab order
+await checks.screens(page, shotsDir, 'step-3-edit-form');                     // 1280 and 375 px wide
+```
+
+- **axe, as a My check** on every happy-path Step that reaches a new or changed page or page state. The empty form, the form showing its errors and the open dialog are three states, and axe only sees the one in front of it. Assert that the page shows what the Step expects first: a clean audit of a login redirect or an error page proves nothing. `within` is the selector of the smallest region holding what the change touched, and it splits the result in two (leave it out when the whole page is new):
+  - *in the changed region*: a serious or critical violation is a happy-path FAIL, handled under "Failure handling". Moderate and minor ones are findings for Phase 4.
+  - *elsewhere on the page*: already there before this change. Don't fix them here. Phase 5 lists them as remaining work, one line per page.
+  - *text the same color as its background* is listed with the violations, though axe by itself only marks it for review (it cannot tell a mistake from text hidden on purpose). Look at the screenshot: text nobody can read counts like any other serious violation.
+- **One happy path by keyboard alone, as its own Step.** Take the primary path and complete it with Tab, Shift+Tab, Enter, Space, Escape and the arrow keys: `tabTo()` where a click would go, `page.keyboard.type()` where `fill()` would. Never `click()`, `focus()` or `fill()` in this Step. Each of them puts focus where it needs it, which is the very thing under test. Expected: every control in the path can be reached, in an order that makes sense; the focused control is visibly marked; a dialog takes focus when it opens and hands it back when it closes; nothing traps focus. A control the keyboard cannot reach or operate is a happy-path FAIL. Run `tabStops()` once on each new page too: it lists the tab order and flags every stop with no outline or ring of its own, with a cropped picture of each. Look at the picture before calling it a finding, since a ring drawn on a wrapper looks the same to the script as no ring.
+- **Two widths, looked at.** `screens()` saves a full-page screenshot at 1280 and at 375 px wide and says whether the page scrolls sideways. Read both images. Overlapping elements, clipped text, a control pushed off the screen and a table nobody could read are found by looking, not by a script. A broken phone layout is a finding for Phase 4, or a happy-path FAIL when the layout is what the change was about.
+- **Dark mode, where the app has one.** `node ~/.claude/skills/ui-review/scripts/gate.cjs <checkout> --facts` says so on its `dark mode` line (a `/ui-review` report from this session already shows it).
+  - `yes`: reach each new or changed page once more in a browser context created dark, `browser.newContext({ colorScheme: 'dark' })`, and call `axe()` and `screens()` there, with `-dark` on the screenshot names. It has to be a fresh context: an app that picks its theme with a script as the page loads takes no notice of a switch made afterwards. Read the images as well as the axe output. Text that cannot be read is a happy-path FAIL on a page this change added, and a finding for Phase 4 on one it only altered.
+  - `yes, in Flux only`: skip the pass. The project's own pages do not follow the library into dark, which is a decision for the whole project, so Phase 5 lists it once as remaining work.
+  - `no sign of one`: nothing to do.
+
+If the helper file is not there, the three checks still apply: write them into the script directly (inject `require('axe-core').source` with `page.evaluate()` and call `axe.run()`, press Tab with `page.keyboard.press()`, change width with `page.setViewportSize()`). If `axe-core` is not installed anywhere, say in the final summary that the axe check did not run, and that `npm install -g axe-core` fixes that. Never drop it silently.
+
+**iOS and iPadOS.** In the temporary XCUITests, call `try app.performAccessibilityAudit()` on each screen the change added or altered, once it is in the state under test. It reports missing or unhelpful labels, low contrast, clipped text, text that ignores Dynamic Type and hit regions that are too small. An issue on the changed screen is a happy-path FAIL. It does not replace a look on the device for tap targets: a simulated tap is a point with no size.
 
 ### Checks on a Laravel Herd app
 
@@ -224,7 +255,7 @@ Run this at the end, even if an earlier phase had to stop early.
 3. Re-run the project's automated test suite (`uv run pytest`, `npm test`, project-specific). Report the result.
 4. Final `git diff` review with the user: confirm the only changes are the intended ones plus Phase 4's fixes and their tests (no leftover instrumentation, no debug prints, no stray files).
 5. Undo Phase 0's environment changes: stop the env's servers if the user is done, unlink or uninstall a CLI you installed for the test, and if the main checkout's dev server was stopped or displaced for the QA, remind the user to restart it (or restart it yourself if you started it this session).
-6. List remaining work that came up during QA but didn't fit the current scope: Phase 4's Follow-up verdicts, broader bugs you noticed. Offer to spawn separate tasks for them.
+6. List remaining work that came up during QA but didn't fit the current scope: Phase 4's Follow-up verdicts, broader bugs you noticed, and the accessibility violations axe found outside the changed region (one line per page: which rules, how many elements). Offer to spawn separate tasks for them.
 7. Close with a summary that stands on its own without the transcript: happy-path results, the findings table with verdicts, what was fixed and re-verified, what's deferred. Findings reported only between tool calls tend to go unread.
 
 ## Format reminders

@@ -341,27 +341,27 @@ mistake) — only stop before the PR itself.
 **Committing and pushing inside this workflow are pre-authorized. Do not wait
 for a green light.** This overrides the base "commit or push only when the user
 asks" default for the duration of the workflow, and it is a hard requirement,
-not a convenience: step 5's `/review-with-codex` runs `--scope branch --base
+not a convenience: step 6's `/review-with-codex` runs `--scope branch --base
 main`, so it can only see *committed* work. Running it on an uncommitted tree
 reviews an empty diff and returns a confident, worthless "no findings." Commit
 as you go, grouped into logical, atomic commits (one coherent change per
 commit, not one dump at the end), and push them. The single action that needs
 the user's express permission is opening the PR.
 
-**Mark a transcript chapter for each of steps 2–6.** These five are the
-reviewable spine of the workflow; the chapters are how the user sees at a
+**Mark a transcript chapter for step 1 and each of steps 3–7.** These six are
+the reviewable spine of the workflow; the chapters are how the user sees at a
 glance which steps ran. At the moment you start a step, call the
 `mark_chapter` tool (exposed as `mcp__ccd_session__mark_chapter` when the
-ccd_session MCP is present) with a consistent title: "Pre-PR: /simplify",
-"Pre-PR: /security-review-plus", "Pre-PR: /manual-qa",
+ccd_session MCP is present) with a consistent title: "Pre-PR: /ui-review",
+"Pre-PR: /simplify", "Pre-PR: /security-review-plus", "Pre-PR: /manual-qa",
 "Pre-PR: /review-with-codex", "Pre-PR: post-Codex re-check". A skipped step
 still gets its chapter, with " (skipped)" appended to the title and the
-one-line reason as the chapter summary, so all five waypoints appear in the
+one-line reason as the chapter summary, so all six waypoints appear in the
 table of contents every time, run or not. Other chapters around these are
 fine. If the harness has no chapter tool, don't block on it; the report in
-step 7 still carries the full record.
+step 8 still carries the full record.
 
-0. **Put the session in the env worktree.** Steps 2–6 are *skill
+0. **Put the session in the env worktree.** Steps 1 and 3–6 are *skill
    invocations*, and a skill reads the **session cwd**: its pre-gathered
    context (git status, the diff it reviews) and its cwd-relative commands
    run wherever the session sits, and `run <name> -- <cmd>` cannot wrap a
@@ -373,7 +373,32 @@ step 7 still carries the full record.
    `/security-review` pre-gathered its git status and diff from the main
    checkout (clean, on `main`) and returned a confident "no findings" over
    an empty diff.
-1. **Verify** — the env's own test + build commands, via `run <name> -- <cmd>`.
+1. **`/ui-review`** reviews the changed UI against the interface and
+   accessibility rules. Whether there is any UI to review is a script's call,
+   not yours, and it is made before the skill is loaded, so a back-end change
+   pays for one command and nothing more. Run it every time (adding
+   `--base <ref>` when the env was cut from something other than the default
+   branch):
+   `node ~/.claude/skills/ui-review/scripts/gate.cjs`
+   - `RESULT: REVIEW`: invoke `/ui-review`.
+   - `RESULT: SKIP` or `NATIVE-ONLY`: the step is done without loading the
+     skill, and that line is its result. Under a SKIP the script lists the
+     changed files. If one is plainly UI of a kind it does not know, invoke
+     the skill anyway and say so.
+   - `ERROR`: never a skip. It nearly always means the session is not in the
+     env worktree (step 0). Fix that and run it again.
+   - The script is not there: the skill is not installed. Say so in the step 8
+     report and go on.
+
+   It goes first because it edits. Its small fixes, and any accessibility
+   tests it adds, then pass through step 2, which sees them green and proves
+   the tests can fail. It can pause for one question, about adding
+   accessibility tests, which a project is asked only until it answers for
+   good, and not at all when the plan already holds the answer. Its report
+   reads like a final message, but it isn't one: print it, then go straight on
+   to step 2 in the same turn. What it cannot judge from source it lists for
+   step 5, where the rendered page gets checked.
+2. **Verify** — the env's own test + build commands, via `run <name> -- <cmd>`.
    Then prove every **new or changed test can fail**: for each one, break the
    behaviour it guards (comment out the check, or revert the branch it
    exercises), run that test alone, confirm it fails for that reason, restore
@@ -382,45 +407,50 @@ step 7 still carries the full record.
    rework it or drop it now, before anything downstream reviews it. The only
    tests exempt are ones that pin a type or a shape a type-checker already
    guards; name them in the report. Never commit the broken state, and confirm
-   `git diff` shows none of it before step 2. Record each test checked and
-   each one reworked or dropped for the step 7 report.
-2. **`/simplify`** — quality cleanup of the diff (reuse, dead code, altitude).
-3. **`/security-review-plus`** — *if warranted*. It's cheap, so the bar is low:
+   `git diff` shows none of it before step 3. Record each test checked and
+   each one reworked or dropped for the step 8 report.
+3. **`/simplify`** — quality cleanup of the diff (reuse, dead code, altitude).
+4. **`/security-review-plus`** — *if warranted*. It's cheap, so the bar is low:
    run it whenever anything remotely security-relevant was touched (auth, input
    handling, network calls, file I/O, crypto, headers, middleware, rate limiting).
    Skip only for plainly non-security diffs (pure CSS, a variable rename, docs).
    Its report reads like a final message, but it isn't one: print it, then go
-   straight on to step 4 in the same turn. This step is where the workflow has
+   straight on to step 5 in the same turn. This step is where the workflow has
    most often stalled.
-4. **`/manual-qa`** — exercise the change end-to-end. Default: **drive it
+5. **`/manual-qa`** — exercise the change end-to-end. Default: **drive it
    yourself headlessly** — start the env's `serve` and hit it with `curl` for
    HTTP/back-end changes, or write *temporary* Playwright tests for UI (run
    them, do **not** commit them; if no headless browser is installed, suggest
    installing one). Don't use Preview or Claude-in-Chrome — too slow. If the UI
    genuinely can't be driven headlessly because it renders inside a host app
    (Outlook, an IDE, a mobile shell), produce the QA procedure and hand it to
-   the user to drive instead. Doing this *before* Codex means it reviews
+   the user to drive instead. For a UI change this is also where the rendered
+   page gets its accessibility checks (axe, a keyboard-only pass, two screen
+   widths, and dark mode where the app has one), which `/manual-qa` describes,
+   along with whatever step 1 listed for it. Doing this *before* Codex means it reviews
    more-correct code, and any trade-offs you weigh here become context you can
    use to defend your decisions in review.
-5. **`/review-with-codex`** — automated review cycles until clean.
-6. **Re-verify after Codex** — confirm functionality still works after any
-   changes review applied (regressions tests may miss). If step 5 changed
-   nothing, skip this. If it did, re-run step 1 (tests + build) and re-exercise
+6. **`/review-with-codex`** — automated review cycles until clean.
+7. **Re-verify after Codex** — confirm functionality still works after any
+   changes review applied (regressions tests may miss). If step 6 changed
+   nothing, skip this. If it did, re-run step 2 (tests + build) and re-exercise
    the parts of the `/manual-qa` flow that touch what Codex changed — a full
    re-run only if the changes were broad. Manual QA is cheap, so when in doubt,
    re-run more rather than less.
-7. **STOP at the PR boundary.** The work should already be committed and pushed
+8. **STOP at the PR boundary.** The work should already be committed and pushed
    by this point (see the pre-authorization above). The one action to hold back
    is `gh pr create`, which needs the user's express go-ahead. That usually
    comes as `/land`, which opens the PR, merges it once CI is green, and
    tears the env down with `/environment-wrapup`.
    The turn's final message must contain a **workflow report**:
-   steps 2–6 listed by name, in order, each with a one-or-two-line summary of
-   what it found and what changed, or "skipped" plus the reason. All five
-   lines appear every time, so a step that didn't run is visibly skipped
-   rather than silently absent. Above them, one line for step 1's can-fail
-   check: how many tests were proven able to fail, and which were reworked,
-   dropped or exempted. Then wait for the user.
+   step 1 and steps 3–7 listed by name, in order, each with a one-or-two-line
+   summary of what it found and what changed, or "skipped" plus the reason.
+   All six lines appear every time, so a step that didn't run is visibly
+   skipped rather than silently absent. Under the `/ui-review` line, repeat
+   its "Your call" items in full: they are decisions waiting on the user, and
+   this message is where they get read. Above the list, one line for step 2's
+   can-fail check: how many tests were proven able to fail, and which were
+   reworked, dropped or exempted. Then wait for the user.
 
 **Projects override these defaults.** A project's CLAUDE.md is authoritative: it
 can pin which steps apply and how — e.g. "`/manual-qa` here must be user-driven

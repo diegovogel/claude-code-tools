@@ -42,6 +42,7 @@ PATHS=(
   skills/brainstorm-with-panel
   skills/developing-autocad-extensions
   skills/security-review-plus
+  skills/ui-review
 
   # Templates — single file; the rest of ~/.claude/templates is not tracked.
   templates/diegos-engineering-guidelines.md
