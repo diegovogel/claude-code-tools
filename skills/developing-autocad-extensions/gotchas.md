@@ -98,6 +98,8 @@ Lessons learned building and testing AutoCAD .NET extensions. Read the headers, 
 
 - `BACKGROUNDPLOT` is an `Int16` that `Application.SetSystemVariable` sets and restores from a command (verified in Core Console). It's saved with the user's settings, not the drawing, so restore it in a `finally` (or a disposable scope), including in tests. _Discovered: 2026-11-12_
 
+- `PlotSettingsValidator.SetPlotConfigurationName` crashes AutoCAD (`AccessViolationException`, not catchable) on a `new PlotSettings(modelType)` that wasn't filled in from a layout. Call `settings.CopyFrom(layout)` first; any open layout will do when you only want to read a paper size (verified in Core Console). _Discovered: 2026-12-01_
+
 - `PlotSettingsValidator.GetPlotDeviceList()` lists `None`, then the machine's Windows printers, then the PC3 devices, so a device's number differs between machines. Never hard-code a device number in a shared test. _Discovered: 2026-10-28_
 
 ## Source control (TFVC)
