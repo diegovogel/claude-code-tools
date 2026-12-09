@@ -275,12 +275,13 @@ My typical workflow for web/software dev:
 1. Gather requirements, do preliminary research, create a Todoist task that includes the spec.
 2. Start a new Claude Code session and run `/start-todoist-task`.
 3. Review the plan and provide feedback if needed. Approve when it's ready.
-4. When Claude is done building, run `/ui-review` if the change touched UI, then `/manual-qa`.
+4. When Claude is done building, run `/ui-review` if the change touched UI.
 5. Depending on the nature and size of the work, run `/simplify` (built-in Claude command) and
    `/security-review-plus`.
-6. Run `/review-with-codex`.
-7. More manual QA if major changes were made during review with Codex.
-8. Run `/land` (or, outside an agent environment, merge the PR and run `/session-wrapup`).
+6. Run `/manual-qa`.
+7. Run `/review-with-codex`.
+8. More manual QA if major changes were made during review with Codex.
+9. Run `/land` (or, outside an agent environment, merge the PR and run `/session-wrapup`).
 
 ## License
 
