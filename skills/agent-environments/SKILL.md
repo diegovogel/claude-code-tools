@@ -38,7 +38,10 @@ for the WordPress flow) that lives only in this skill, a **per-project config**
 outside the repo (`~/.claude/agent-environments/<project>/project.sh`: the
 ports, the dependency dirs, the `project_*` hooks), and a ~30-line tracked
 **shim** inside the repo (`scripts/agent-env.sh`) that sets the project name and
-execs the engine. The shim also answers `guard`, the in-dev guard, on its own.
+execs the engine. The shim also answers `guard`, the in-dev guard, on its own;
+the dev command reaches it through a small Node **guard wrapper** beside the
+shim (`scripts/agent-env-guard.cjs`), so that command still runs on Windows,
+where nothing can run the bash shim.
 A repo is deliberately not self-contained: an engine fix lands in every project
 at once instead of being propagated by hand into a copy per repo, and on a
 machine without the skill the shim's error says exactly what is missing. The
@@ -551,9 +554,9 @@ sed -e "s/__PROJECT__/$name/g" -e "s/__ENGINE__/agent-env.sh/g" \
 chmod +x scripts/agent-env.sh
 ```
 
-The shim is the whole in-repo footprint and never changes after this; every
-knob lives in the config (step 3). `AGENT_ENV_ENGINE` points it at another
-engine path when you need to test one.
+The shim never changes after this; every knob lives in the config (step 3).
+With the guard wrapper from step 4, it is all the code the repo carries.
+`AGENT_ENV_ENGINE` points it at another engine path when you need to test one.
 
 ### 3. Write the project config
 
@@ -578,18 +581,29 @@ public repo, and `~/.claude` is itself versioned, so the configs are too.
 
 ### 4. Wire the guard, the wrapper commands and the reanchor hook
 
-- Prepend the guard to the dev command, e.g. in package.json:
-  `"dev": "./scripts/agent-env.sh guard && <real dev command>"` (a composer
-  script or a Makefile recipe likewise). The shim answers `guard` itself, so
-  the dev command keeps working on a machine without the skill; it refuses
-  inside any linked worktree or provisioned env (detail in
-  `references/stacks.md`).
+- Copy the guard wrapper,
+  [`assets/agent-env-guard.cjs`](assets/agent-env-guard.cjs), to
+  `scripts/agent-env-guard.cjs` unchanged (it has no placeholders and finds the
+  shim next to it, generic or WordPress), and put it in front of the dev
+  command: `"dev": "node scripts/agent-env-guard.cjs && <real dev command>"` in
+  package.json, or `"node scripts/agent-env-guard.cjs"` as an element of its
+  own ahead of the real command in a Composer script array. It runs the shim's
+  `guard`, which needs no engine, so the dev command keeps working on a machine
+  without the skill; it refuses inside any linked worktree or provisioned env.
+  **Never call `./scripts/agent-env.sh guard` from an npm or Composer script
+  directly.** On Windows both run scripts through cmd.exe, which can't run a
+  bash script, so the dev command fails there for everyone who clones the repo,
+  whether or not they use agent environments. The wrapper exits 0 on Windows
+  instead, where no env can exist. For a repo without Node, and the rest of the
+  detail, see `references/stacks.md`.
 - Add convenience wrappers so the common operations are one word, e.g.:
   `"serve": "./scripts/agent-env.sh serve --main-ports"`,
   `"stop": "./scripts/agent-env.sh stop"`,
   `"destroy": "./scripts/agent-env.sh destroy"`.
   (npm forwards positional args without `--`, so `npm run serve <name>` works;
-  flags like `--force` need the script called directly.)
+  flags like `--force` need the script called directly.) These call the shim
+  directly on purpose: they operate envs, which need the engine, so they are
+  never run on Windows.
 - Wire [`assets/session-start-reanchor.sh`](assets/session-start-reanchor.sh) as a
   project `SessionStart` hook. Optional for an agent-only repo, but **do it
   whenever a person also works in this repo's main checkout**: it is what tells
@@ -624,7 +638,7 @@ project's CLAUDE.md and replace every `<PLACEHOLDER>`. Keep it short: it's the
 always-loaded layer (project facts + the few safety rules that must hold even
 when this skill isn't loaded). The full mechanics stay in this skill.
 
-### 6. Gitignore the artifacts, commit the shim and the hooks
+### 6. Gitignore the artifacts, commit the shim, the guard wrapper and the hooks
 
 Ensure these are gitignored: the config file the managed block writes to (e.g.
 `.env`), the dependency dirs, `logs/`, and `.claude/`. The engine writes
@@ -632,21 +646,26 @@ Ensure these are gitignored: the config file the managed block writes to (e.g.
 config file must be gitignored**. Otherwise provision's managed-block edit
 shows the worktree as dirty and the destroy guard blocks cleanup.
 
-**Commit the shim (`scripts/agent-env.sh`) and `.githooks/`; do NOT gitignore
-either.** The first `provision` (or, for WordPress, `create`) auto-installs the
+**Commit the shim (`scripts/agent-env.sh`), the guard wrapper
+(`scripts/agent-env-guard.cjs`) and `.githooks/`; do NOT gitignore any of
+them.** The first `provision` (or, for WordPress, `create`) auto-installs the
 dependency-sync git hooks there and points `core.hooksPath` at it (idempotent,
 quiet). Commit the dir so worktrees and collaborators inherit the hook; an
 untracked `.githooks/` works for your checkout but vanishes on `git clean -fdx`
 and isn't checked out into worktrees. The shim is committed for the same
-reason: a worktree runs `provision` through the copy it checks out. (You can
-also run `scripts/agent-env.sh install-hooks` explicitly.) See
+reason: a worktree runs `provision` through the copy it checks out. The guard
+wrapper is committed because the dev command calls it in every clone, on every
+OS. (You can also run `scripts/agent-env.sh install-hooks` explicitly.) See
 [`references/stacks.md`](references/stacks.md#keeping-the-main-checkout-in-sync-after-a-pull-project_sync_deps).
 
 ### 7. Smoke-test — and prove the FULL test suite runs in an env
 
 From the main checkout: `create <name>` → `list` (confirm distinct ports, the
 env shows up) → `provision <name>` again (idempotent) → `serve <name>` then hit a
-health URL → `stop`. That validates your config's hooks are wired right.
+health URL → `stop`. That validates your config's hooks are wired right. Then
+check the guard's wiring both ways: the dev command run inside the env is
+refused with the guard's message, and `node scripts/agent-env-guard.cjs` in the
+main checkout exits 0 and prints nothing.
 
 Then prove the goal that matters most: **an env can run the project's _entire_
 test suite, including E2E if one exists.** Run each suite in the env —
@@ -728,6 +747,14 @@ the CLAUDE.md section so agents can find it. See `references/stacks.md`
   design: the shim's error message tells a machine without the skill what is
   missing, and `guard` is answered by the shim so the dev command needs no
   engine at all.
+- **The dev command calls the guard through Node, not bash.** The shim is a
+  bash script, and on Windows npm and Composer run scripts through cmd.exe,
+  which can't run one. A dev command that called the shim directly failed there
+  for every collaborator, none of whom needed agent environments. So the repo
+  also tracks `scripts/agent-env-guard.cjs`: it exits 0 on Windows, where the
+  bash engine can't run and so no env can exist, and everywhere else runs the
+  shim's `guard` and passes its exit status on. The check itself still lives
+  only in the shim.
 
 ## Files in this skill
 
@@ -742,6 +769,13 @@ the CLAUDE.md section so agents can find it. See `references/stacks.md`
   locally and execs the engine for everything else (`AGENT_ENV_ENGINE`
   overrides the engine path), exporting `AGENT_ENV_SHIM` so engine messages
   name it.
+- [`assets/agent-env-guard.cjs`](assets/agent-env-guard.cjs): the guard wrapper,
+  copied unchanged into the repo's `scripts/` and called as the first step of
+  the dev command (`node scripts/agent-env-guard.cjs && <dev command>`). It
+  exits 0 on Windows and everywhere else runs the `guard` of the shim next to
+  it (either flow's), in the checkout it belongs to, and exits with that
+  status. It exists because npm and Composer scripts run under cmd.exe on
+  Windows, which can't run the bash shim.
 - [`assets/project.example.sh`](assets/project.example.sh) and
   [`assets/project-wp.example.sh`](assets/project-wp.example.sh): worked
   configs (a Vite+Express Node project; a WordPress theme/plugin), the files a
@@ -794,9 +828,14 @@ the CLAUDE.md section so agents can find it. See `references/stacks.md`
   diverged, moved but unfetched, and unreachable, in both engines, siblings
   included), plus the Herd-adoption cleanup in
   `list` and `destroy` against a fake Herd registry and a stub `herd`
-  (`AGENT_ENV_HERD_VALET`, `AGENT_ENV_HERD_BIN`). `node tests/<file>` and
-  `bash tests/engine-config-test.sh` exit non-zero on a failure. Change a hook
-  or an engine, run its test.
+  (`AGENT_ENV_HERD_VALET`, `AGENT_ENV_HERD_BIN`). `guard-wrapper-test.cjs`
+  runs the guard wrapper in real git repos wired as step 4 describes, in a
+  package with `"type": "module"`: a main checkout against a linked worktree
+  and an `.agent-env.json` marker, both shims, a simulated Windows, a caller
+  standing in another directory, a missing or non-executable shim, and the
+  same through `npm run dev`. `node tests/<file>` and
+  `bash tests/engine-config-test.sh` exit non-zero on a failure. Change a hook,
+  the wrapper or an engine, run its test.
 - [`assets/session-start-reanchor.sh`](assets/session-start-reanchor.sh): a
   `SessionStart` hook that fires when provisioned envs exist. It reminds a resumed
   session to verify via `agent-env.sh run <name> -- <cmd>` (the proactive companion

@@ -31,7 +31,7 @@ common ones; check the CLAUDE.md):
 | `scripts/agent-env-wp.sh install-hooks` | (Re)install the dependency-sync git hooks; `create` does this itself |
 | `scripts/agent-env-wp.sh sync-deps` | What those git hooks call after a pull changed a lockfile |
 | `scripts/agent-env-wp.sh prune-wp-envs [--dry-run]` | Reclaim wp-env stacks left by envs that no longer exist; `destroy` runs this itself |
-| `scripts/agent-env-wp.sh guard` | Answered by the shim without the engine: exits 1 inside any env worktree (`.git` is a file there), 0 at the main checkout. Wire it as the first step of the script that binds the fixed asset port: `"dev": "./scripts/agent-env-wp.sh guard && bin/dev"` |
+| `scripts/agent-env-wp.sh guard` | Answered by the shim without the engine: exits 1 inside any env worktree (`.git` is a file there), 0 at the main checkout. The script that binds the fixed asset port runs it as its first step, through the guard wrapper so the script still runs on Windows: `"dev": "node scripts/agent-env-guard.cjs && <watch command>"` (SKILL.md, setup step 4) |
 
 `run` and `serve` refuse an env whose `create` did not finish (its wp-config may
 still name the source database); `destroy` and `list` accept it.
@@ -97,12 +97,16 @@ The script deliberately does **not** auto-start the theme/plugin's `watch`/`dev`
 script during `serve`. Real WP themes commonly wire `npm run watch` to **browser-sync**
 (via `concurrently`), which: binds a fixed port (3000, collides across envs), tries
 to open a browser, and **holds the parent process's stdout open so `serve` never
-returns**. That browser-sync script is where the shim's `guard` goes, as the
-first step of whatever binds the fixed port (`"dev": "./scripts/agent-env-wp.sh
-guard && bin/dev"`), so inside an env it refuses instead of colliding. If you're
-actively editing CSS/JS in an env, run the compiler's own watch in the worktree
-(`cd <install>/wp-content/themes/<theme>` and the `sass --watch` line from
-`bin/dev`, say), not the guarded script. A plain compile step (`npm run
+returns**. That browser-sync script is where the guard goes, as the first step
+of whatever binds the fixed port (`"dev": "node scripts/agent-env-guard.cjs &&
+<watch command>"`; the wrapper finds `agent-env-wp.sh` next to it and runs its
+`guard`), so inside an env it refuses instead of colliding. Keep the watch
+command itself something npm can start on Windows too: a `sass --watch ...`
+line in package.json rather than a shell script such as `bin/dev`, which
+cmd.exe can't run any more than the shim. If you're actively editing CSS/JS in
+an env, run the compiler's own watch in the worktree (`cd
+<install>/wp-content/themes/<theme>` and the `sass --watch` line the guarded
+script ends in, say), not the guarded script. A plain compile step (`npm run
 compile:css`, `npm run bundle`, etc.) is fine to run on demand.
 
 ## Database and the site URL

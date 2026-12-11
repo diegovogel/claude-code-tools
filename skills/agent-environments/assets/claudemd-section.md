@@ -34,8 +34,12 @@ queue worker." >
 - **Ports**: slot N → `<PORT_BASE + STRIDE*N>` (slot 1 = `<13002/13003>`). Each
   env takes the lowest free slot; `destroy` frees it for reuse.
 - **Inside an env, NEVER run `<MAIN_DEV_CMD, e.g. npm run dev>`**: it is pinned
-  to the main checkout's ports and collides. This is enforced by
-  `./scripts/agent-env.sh guard`, the first step of the dev command. <Laravel
+  to the main checkout's ports and collides. This is enforced by the first step
+  of the dev command, `node scripts/agent-env-guard.cjs`, which runs
+  `./scripts/agent-env.sh guard`. Keep that step in Node, never the shim called
+  directly: on Windows npm and Composer run scripts through cmd.exe, which
+  can't run a bash script, so the dev command would fail for anyone there (the
+  wrapper exits 0 on Windows, where no env can exist). <Laravel
   13.16+ only: "A direct `php artisan dev` gets past it: only its Vite child
   (`npm run dev`) is refused, so you still see the guard's message, while
   `artisan serve`, `queue:listen` and pail keep running. For it this rule is the

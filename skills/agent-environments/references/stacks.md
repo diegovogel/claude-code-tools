@@ -452,23 +452,74 @@ removed the device, the default-location DerivedData and the branch.
 
 ## The in-env guard
 
-The shim answers `guard` itself, without the engine, so it is wired as the first
-step of the dev command in every stack: `"dev": "./scripts/agent-env.sh guard &&
-<dev>"` in package.json, and the same in a composer script or a Makefile recipe.
-It exits 1 when the cwd is an agent environment, detected with no config at all:
-an `.agent-env.json` marker (what `provision` writes) or a `.git` that is a FILE
-(a linked git worktree, which every env of either flow is, including a WordPress
-env's theme/plugin worktree, which carries no marker). npm and composer run
-scripts with cwd = the package root, which is what makes the `.git` check valid.
-It exits 0 everywhere else, including on a machine without the skill, so the dev
-command never depends on the engine. The message names `serve <name>` and says
-most tasks need only the test and build commands.
+The shim answers `guard` itself, without the engine. It exits 1 when the cwd is
+an agent environment, detected with no config at all: an `.agent-env.json`
+marker (what `provision` writes) or a `.git` that is a FILE (a linked git
+worktree, which every env of either flow is, including a WordPress env's
+theme/plugin worktree, which carries no marker). It exits 0 everywhere else,
+including on a machine without the skill, so the dev command never depends on
+the engine. The message names `serve <name>` and says most tasks need only the
+test and build commands.
+
+The dev command reaches it through the **guard wrapper**,
+`scripts/agent-env-guard.cjs`, copied unchanged from
+`assets/agent-env-guard.cjs` and wired as the first step of the dev command in
+every stack that has Node: `"dev": "node scripts/agent-env-guard.cjs && <dev>"`
+in package.json. The wrapper exists for Windows. npm and Composer run scripts
+through cmd.exe there, and cmd.exe can't run a bash script, so a dev command
+that starts with `./scripts/agent-env.sh guard` fails outright for anyone on
+Windows, including collaborators who never touch agent environments. (The
+guard was a Node script for exactly this reason before the shim took it over;
+wiring the shim straight into the dev command is what broke Windows.) What the
+wrapper does:
+
+- **On Windows it exits 0** without looking for the shim. The engine is bash,
+  so no env can exist there and there is nothing to refuse.
+- **Everywhere else it runs the shim's `guard`** and exits with its status, so
+  the check lives in one place, the shim.
+- It finds the shim next to itself (`agent-env.sh`, else `agent-env-wp.sh`),
+  so one file serves both flows, and it runs the shim in the checkout it
+  belongs to (the parent of `scripts/`), so the answer does not depend on where
+  the caller stood.
+- It is `.cjs`, not `.js`, so it loads the same in a package whose
+  package.json says `"type": "module"`.
+- With no shim next to it, or a shim it can't execute, it exits 1 and says so.
 
 A Composer script array (`composer dev`) wires it as its own element ahead of
-the real command, `"./scripts/agent-env.sh guard"`; Composer stops the array
-when that element exits 1 and reports "Script ./scripts/agent-env.sh guard
-handling the dev event returned with error code 1", which is the tell-tale that
-the shim, not an old Node guard, refused. Confirmed live in a Laravel app.
+the real command, `"node scripts/agent-env-guard.cjs"`; Composer stops the
+array when that element exits 1 and reports "Script node
+scripts/agent-env-guard.cjs handling the dev event returned with error code 1".
+Confirmed live in a Laravel app.
+
+**A repo without Node.** The wrapper needs `node` on the PATH, which every repo
+with a package.json has. Two other cases:
+
+- *The dev command runs through Composer and the repo has no Node at all.*
+  Write the same three steps in PHP as `scripts/agent-env-guard.php` and wire
+  it as `"@php scripts/agent-env-guard.php"`:
+
+  ```php
+  <?php
+  // The agent-env guard for a dev command, in PHP because this repo has no Node.
+  // Composer runs scripts through cmd.exe on Windows, which can't run the bash
+  // shim; no agent environment can exist there, so there is nothing to refuse.
+  if (PHP_OS_FAMILY === 'Windows') {
+      exit(0);
+  }
+  chdir(dirname(__DIR__));
+  passthru('./scripts/agent-env.sh guard', $status);
+  exit($status);
+  ```
+
+- *The dev command needs a POSIX shell anyway* (a Makefile recipe, a shell
+  script). Call `./scripts/agent-env.sh guard` directly there. Nothing in that
+  command runs under cmd.exe, so the direct call costs Windows nothing.
+
+The rule behind all three: a command that a collaborator on Windows may run
+through npm or Composer must not start a bash script, because both hand the
+command line to cmd.exe there. The `serve`/`stop`/`destroy` wrapper commands
+(setup step 4) call the shim directly only because operating an env needs the
+engine anyway.
 
 ## OS / copy-on-write notes
 

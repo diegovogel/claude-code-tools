@@ -321,10 +321,11 @@ project_pre_destroy() {
 ## Gotchas (Laravel-specific)
 
 - **Start Vite directly in `project_start_servers`, never via `npm run dev`.**
-  Setup step 4 puts `./scripts/agent-env.sh guard` in front of `npm run dev`, so
-  a config that launches Vite with `npm run dev -- --port=...` gets the guard's
-  refusal in `logs/vite.log` and no Vite at all, while `serve` still reports the
-  env up because only the web URL is health-checked. Use
+  Setup step 4 puts the guard (`node scripts/agent-env-guard.cjs`) in front of
+  `npm run dev`, so a config that launches Vite with
+  `npm run dev -- --port=...` gets the guard's refusal in `logs/vite.log` and
+  no Vite at all, while `serve` still reports the env up because only the web
+  URL is health-checked. Use
   `npx vite --port="$vite_port" --host 127.0.0.1` (as above). Hit converting
   an app on 2026-09-18: its config used `npm run dev` and the guard was added
   to `package.json` in the same conversion.
